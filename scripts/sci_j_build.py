@@ -19,15 +19,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import sci_j_g7a  # noqa: E402,F401
-from sci_j_lib import CODE_OF, EDGES, NOTE, STD_ROWS, TOPICS, UNITS  # noqa: E402
+import sci_j_g7b  # noqa: E402,F401
+import sci_j_g8a  # noqa: E402,F401
+import sci_j_g8b  # noqa: E402,F401
+import sci_j_g9a  # noqa: E402,F401
+import sci_j_g9b  # noqa: E402,F401
+from sci_j_lib import CODE_OF, EDGES, NOTE, NOTE_G9B, RETIRED, STD_ROWS, TOPICS, UNITS  # noqa: E402
 from verify_questions import verify_all  # noqa: E402
 
+GRADE_WORD = {7: "七", 8: "八", 9: "九"}
 CHAPTER_UNIT_NO = {1: "第1章", 2: "第2章", 3: "第3章", 4: "第4章", 5: "第5章"}
-STD_TEXT_STATUS = ("2026-12-09 摘自教育部官网公布的《义务教育科学课程标准（2022年版）》PDF 机读文本中第四学段（7~9年级）"
-                   "内容要求条款，按条款逐字抄录，条款前【】内为课标小节名；印刷页码未核。verbatim 仍为 false（库存按条款摘编，非整段原文）。")
+STD_TEXT_STATUS = ("摘自教育部官网公布的《义务教育科学课程标准（2022年版）》PDF 中第四学段（7~9年级）内容要求条款（七上条款 2026-12-09 抄录，"
+                   "七下、八上、八下、九上、九下条款 2026-12-10 对照 PDF 页面图抄录，该 PDF 无文字层），按条款逐字抄录，条款前【】内为课标小节名；印刷页码未核。"
+                   "verbatim 仍为 false（库存按条款摘编，非整段原文）。")
 SCIENCE_STAGE = "第一至第四学段（1–2、3–4、5–6、7–9年级）"
-SCIENCE_NOTE_TAIL = ("第四学段（7~9年级）条目 css-2022:4.* 于 2026-12-09 补入，抄自教育部官网课标 PDF 机读文本，页码待核；"
-                     "初中科学按浙教版《科学》七年级上册（2024 审定新版，5 章 17 节）编排，目录来自国家中小学智慧教育平台公开预览图。")
+SCIENCE_NOTE_TAIL = ("第四学段（7~9年级）条目 css-2022:4.* 于 2026-12-09（七上）、2026-12-10（七下、八上、八下、九上、九下）补入，抄自教育部官网课标 PDF，页码待核；"
+                     "初中科学按浙教版《科学》七年级上册（2024 审定新版，5 章 17 节）、七年级下册（5 章 18 节）、八年级上册（2025 版，5 章 21 节）、八年级下册（2024 审定，5 章 20 节）、九年级上册（2026 年第 1 版，5 章 17 节）编排，目录来自国家中小学智慧教育平台公开预览图；九年级下册是 2013 审定旧版（4 章 20 节，新版九下尚未上平台），只收与新版九上不重复的旧版独有内容，新版发布后需返工。")
 BANNED_START = re.compile(r"^(同一|上题|该题|同上)")
 BANNED_META = re.compile(r"本知识点|课标|是否要求")
 SUBJECT_WORDS = re.compile(r"物理课|化学课|生物课|地理课|教材|本节|本课|课本")
@@ -140,11 +147,24 @@ def main():
         return 1
 
     # ---- 知识点与题目
-    id_of = {t["key"]: "cns_j%03d" % i for i, t in enumerate(TOPICS, start=1)}
+    _keys = [t["key"] for t in TOPICS]
+    _clash = [k for k in _keys if k in RETIRED]
+    if _clash:
+        print("退役 key 不得再登记：%s" % "、".join(_clash), file=sys.stderr)
+        return 1
+    _full = list(_keys)
+    for _rk, _rn in sorted(RETIRED.items(), key=lambda kv: kv[1]):
+        _full.insert(_rn - 1, _rk)
+    id_of = {k: "cns_j%03d" % i for i, k in enumerate(_full, start=1) if k not in RETIRED}
+    for _rk, _rn in RETIRED.items():
+        if _full[_rn - 1] != _rk:
+            print("退役编号错位：%s 应为第 %d 号" % (_rk, _rn), file=sys.stderr)
+            return 1
     new_topics, new_questions, import_log = [], [], []
     used_src = {}
     for i, spec in enumerate(TOPICS, start=1):
         tid = id_of[spec["key"]]
+        i = int(tid[5:])  # 选项位置按稳定编号算，删点后其余题的选项位置不变
         built = []
         for n, item in enumerate(spec["qs"], start=1):
             kind = item["kind"]
@@ -168,6 +188,9 @@ def main():
                 if item["explanation"]:
                     changes.append("explanation")
                     q["explanation"] = item["explanation"]
+                if item.get("difficulty"):
+                    changes.append("difficulty")
+                    q["difficulty"] = item["difficulty"]
                 import_log.append((q["id"], item["src"], src["topicId"], changes))
             elif kind == "choice":
                 q = choice_question(tid, n, item, slot=i + n)
@@ -192,14 +215,16 @@ def main():
             print("%s 的 _q1 必须是选择题（诊断题）" % tid, file=sys.stderr)
             return 1
         diag = next(c["text"] for c in q1["choices"] if c["key"] == q1["answer"])
-        ch = "七年级上册 %s %s" % (CHAPTER_UNIT_NO[spec["unit"]], UNITS[(7, "上", spec["unit"])][0])
+        vol = spec["vol"]
+        gr = spec["grade"]
+        ch = "%s年级%s册 %s %s" % (GRADE_WORD[gr], vol, CHAPTER_UNIT_NO[spec["unit"]], UNITS[(gr, vol, spec["unit"])][0])
         topic = {
-            "id": tid, "name": spec["name"], "domain": spec["domain"], "grade": 7, "semester": "上",
+            "id": tid, "name": spec["name"], "domain": spec["domain"], "grade": gr, "semester": vol,
             "chapter": ch, "type": spec["type"], "description": spec["description"],
             "mastery_criteria": spec["mastery_criteria"],
             "diagnostic_question": {"question": q1["prompt"], "answer": diag},
             "external": False, "subject": "science",
-            "standards": [{"id": std_id[s], "confidence": "inferred", "note": NOTE} for s in spec["stds"]],
+            "standards": [{"id": std_id[s], "confidence": "inferred", "note": NOTE_G9B if (gr, vol) == (9, "下") else NOTE} for s in spec["stds"]],
         }
         if spec["root"]:
             topic["root_reason"] = spec["root"]
@@ -235,6 +260,33 @@ def main():
     if missing:
         print("约简后仍无先修：%s" % "、".join(missing), file=sys.stderr)
         return 1
+
+    # ---- 全库 id 与题干唯一性
+    src_of = {x[0]: x[1] for x in import_log}
+    all_ids = [q["id"] for q in base_questions] + [q["id"] for q in new_questions]
+    dup_ids = [k for k, v in Counter(all_ids).items() if v > 1]
+    if dup_ids:
+        print("题目 id 全库重复：%s" % "、".join(dup_ids[:20]), file=sys.stderr)
+        return 1
+    by_prompt = defaultdict(list)
+    for q in base_questions:
+        by_prompt[q["prompt"].strip()].append(q["id"])
+    new_prompt = defaultdict(list)
+    for q in new_questions:
+        new_prompt[q["prompt"].strip()].append(q["id"])
+    bad = []
+    for pr, ids in new_prompt.items():
+        if len(ids) > 1:
+            bad.append("新题之间题干相同：%s" % "、".join(ids))
+        for qid in ids:
+            others = [o for o in by_prompt.get(pr, []) if o != src_of.get(qid)]
+            if others:
+                bad.append("%s 的题干与已有题相同：%s" % (qid, "、".join(others[:3])))
+    if bad:
+        for b in bad[:40]:
+            print(b, file=sys.stderr)
+        return 1
+    print("全库唯一性：题 id %d 个无重复；新增初中科学题题干与已有题不重复（导入题只可与自己的源题相同）" % len(all_ids))
 
     # ---- 题目核验
     checked = verify_all(new_questions)
